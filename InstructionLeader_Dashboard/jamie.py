@@ -586,9 +586,25 @@ def render_app(config):
             st.cache_data.clear()
             st.rerun()
 
+        st.divider()
+        hide_departing = st.checkbox("🚪 Hide Departing Tutors", value=False, key="hide_departing_global")
+
+    # Load departing tutor list
+    _departing_tutors = set()
+    try:
+        _buc_dep_df = load_buc_rates()
+        if not _buc_dep_df.empty and "departing" in _buc_dep_df.columns:
+            _departing_tutors = set(_buc_dep_df[_buc_dep_df["departing"] == 1]["tutor"].tolist())
+    except Exception:
+        pass
+
     # Filter
     filt = df[df["manager"].isin(selected_managers)].copy()
     df_restricted = df_restricted[~df_restricted["team"].isin(excluded_teams)]
+
+    if hide_departing and _departing_tutors:
+        filt = filt[~filt["tutor"].isin(_departing_tutors)]
+        df_restricted = df_restricted[~df_restricted["employee_name"].isin(_departing_tutors)]
 
         # ══════════════════════════════════════════════════════════════════════════
     # PAGE — TEAM COUNTS
@@ -1058,7 +1074,7 @@ def render_app(config):
             with cf3:
                 show_flagged_curr = st.selectbox("Show", ["All", "All Flagged", "🔴 3+ / Year", "🟡 2+ / 6mo"], key="curr_flagged_only")
             with cf4:
-                hide_departing = st.checkbox("Hide Departing", value=False, key="hide_departing_curr")
+                pass  # Hide Departing is controlled globally in sidebar
             if sel_curr_team:
                 curr_display = curr_display[curr_display["Team"].isin(sel_curr_team)]
             if sel_curr_tutor:
@@ -1069,8 +1085,7 @@ def render_app(config):
                 curr_display = curr_display[curr_display["Flag"] == "🟡"]
             elif show_flagged_curr == "All Flagged":
                 curr_display = curr_display[curr_display["Flag"] != ""]
-            if hide_departing and "Departing" in curr_display.columns:
-                curr_display = curr_display[curr_display["Departing"] != "⚠️ Departing"]
+            # Departing filter handled globally via sidebar
 
             st.dataframe(curr_display, hide_index=True, use_container_width=True)
 
