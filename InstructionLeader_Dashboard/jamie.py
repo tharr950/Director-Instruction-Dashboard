@@ -586,8 +586,7 @@ def render_app(config):
             st.cache_data.clear()
             st.rerun()
 
-        st.divider()
-        hide_departing = st.checkbox("🚪 Hide Departing Tutors", value=False, key="hide_departing_global")
+
 
     # Load departing tutor list
     _departing_tutors = set()
@@ -602,9 +601,7 @@ def render_app(config):
     filt = df[df["manager"].isin(selected_managers)].copy()
     df_restricted = df_restricted[~df_restricted["team"].isin(excluded_teams)]
 
-    if hide_departing and _departing_tutors:
-        filt = filt[~filt["tutor"].isin(_departing_tutors)]
-        df_restricted = df_restricted[~df_restricted["employee_name"].isin(_departing_tutors)]
+
 
         # ══════════════════════════════════════════════════════════════════════════
     # PAGE — TEAM COUNTS
@@ -1019,6 +1016,11 @@ def render_app(config):
                     }),
                     hide_index=True, use_container_width=True, height=350,
                 )
+
+            # Hide departing filter
+            hide_departing = st.checkbox("🚪 Hide Departing Tutors", value=False, key="hide_departing_restr")
+            if hide_departing and _departing_tutors:
+                currently_restricted = currently_restricted[~currently_restricted["employee_name"].isin(_departing_tutors)]
 
             # Individual currently restricted detail
             st.markdown("")
