@@ -1064,7 +1064,7 @@ def render_app(config):
                 unsafe_allow_html=True,
             )
 
-            cf1, cf2, cf3, cf4 = st.columns([2, 2, 1, 1])
+            cf1, cf2, cf3 = st.columns([2, 2, 1])
             with cf1:
                 curr_teams = sorted(curr_display["Team"].dropna().unique())
                 sel_curr_team = st.multiselect("Filter by Team", curr_teams, key="curr_restr_team")
@@ -1073,8 +1073,6 @@ def render_app(config):
                 sel_curr_tutor = st.multiselect("Filter by Tutor", curr_tutors, key="curr_restr_tutor")
             with cf3:
                 show_flagged_curr = st.selectbox("Show", ["All", "All Flagged", "🔴 3+ / Year", "🟡 2+ / 6mo"], key="curr_flagged_only")
-            with cf4:
-                pass  # Hide Departing is controlled globally in sidebar
             if sel_curr_team:
                 curr_display = curr_display[curr_display["Team"].isin(sel_curr_team)]
             if sel_curr_tutor:
