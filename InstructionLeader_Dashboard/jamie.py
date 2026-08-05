@@ -386,6 +386,21 @@ def render_app(config):
         return pd.DataFrame()
 
     @st.cache_data(ttl=3600)
+    @st.cache_data(ttl=3600)
+    def load_buc_rates():
+        """Load tutor BUC/Instruction pay rates and departing flag from GitHub."""
+        try:
+            import requests, base64, io
+            github_repo  = st.secrets["github"]["repo"]
+            github_token = st.secrets["github"]["token"]
+            ts   = int(pd.Timestamp.now().timestamp())
+            url  = f"https://raw.githubusercontent.com/{github_repo}/main/data/buc_rates.csv?cb={ts}"
+            resp = requests.get(url, headers={"Authorization": f"token {github_token}"}, timeout=30)
+            resp.raise_for_status()
+            return pd.read_csv(io.StringIO(resp.text))
+        except Exception:
+            return pd.DataFrame()
+
     def load_score_guarantee():
         token = st.secrets.get("github", {}).get("token", "")
         repo = st.secrets.get("github", {}).get("repo", "")
@@ -1013,14 +1028,27 @@ def render_app(config):
                 return ""
             curr_display.insert(0, "Flag", curr_display["Tutor"].apply(get_restr_flag))
 
+            # Add departing flag from buc_rates
+            try:
+                _buc_dep = load_buc_rates()
+                if not _buc_dep.empty and "departing" in _buc_dep.columns:
+                    _dep_map = _buc_dep.set_index("tutor")["departing"].to_dict()
+                    curr_display["Departing"] = curr_display["Tutor"].map(_dep_map).fillna(0).apply(
+                        lambda x: "⚠️ Departing" if x == 1 else "")
+                else:
+                    curr_display["Departing"] = ""
+            except Exception:
+                curr_display["Departing"] = ""
+
             st.markdown(
                 "<p style='font-size:0.78rem; color:#64748b; margin-bottom:8px;'>"
                 "🔴 3+ restrictions in past year &nbsp;&nbsp;|&nbsp;&nbsp; "
-                "🟡 2+ restrictions in past 6 months</p>",
+                "🟡 2+ restrictions in past 6 months &nbsp;&nbsp;|&nbsp;&nbsp; "
+                "⚠️ Departing = restricted due to departure</p>",
                 unsafe_allow_html=True,
             )
 
-            cf1, cf2, cf3 = st.columns([2, 2, 1])
+            cf1, cf2, cf3, cf4 = st.columns([2, 2, 1, 1])
             with cf1:
                 curr_teams = sorted(curr_display["Team"].dropna().unique())
                 sel_curr_team = st.multiselect("Filter by Team", curr_teams, key="curr_restr_team")
@@ -1029,6 +1057,8 @@ def render_app(config):
                 sel_curr_tutor = st.multiselect("Filter by Tutor", curr_tutors, key="curr_restr_tutor")
             with cf3:
                 show_flagged_curr = st.selectbox("Show", ["All", "All Flagged", "🔴 3+ / Year", "🟡 2+ / 6mo"], key="curr_flagged_only")
+            with cf4:
+                hide_departing = st.checkbox("Hide Departing", value=False, key="hide_departing_curr")
             if sel_curr_team:
                 curr_display = curr_display[curr_display["Team"].isin(sel_curr_team)]
             if sel_curr_tutor:
@@ -1039,6 +1069,8 @@ def render_app(config):
                 curr_display = curr_display[curr_display["Flag"] == "🟡"]
             elif show_flagged_curr == "All Flagged":
                 curr_display = curr_display[curr_display["Flag"] != ""]
+            if hide_departing and "Departing" in curr_display.columns:
+                curr_display = curr_display[curr_display["Departing"] != "⚠️ Departing"]
 
             st.dataframe(curr_display, hide_index=True, use_container_width=True)
 
