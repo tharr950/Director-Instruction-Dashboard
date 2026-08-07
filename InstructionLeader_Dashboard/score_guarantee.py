@@ -96,8 +96,13 @@ def render_app(config):
         return pd.read_csv(io.StringIO(decoded))
 
     @st.cache_data(ttl=3600)
-    def load_parent_progress_updates():
-        query = """
+    def load_parent_progress_updates(course_ids):
+        if not course_ids:
+            return pd.DataFrame()
+        course_ids_str = ",".join(str(int(c)) for c in course_ids if pd.notna(c))
+        if not course_ids_str:
+            return pd.DataFrame()
+        query = f"""
         SELECT
             ca.id AS update_id,
             ca.created_at AS sent_at,
@@ -118,6 +123,7 @@ def render_app(config):
             AND ca.body IS NOT NULL
             AND ca.body != ''
             AND ca.created_at >= DATEADD(year, -2, GETDATE())
+            AND COALESCE(s.course_id, ca.regarding_id) IN ({course_ids_str})
         ORDER BY ca.created_at DESC
         """
         try:
@@ -236,7 +242,8 @@ def render_app(config):
         df_sg = load_score_guarantee()
         df_sg_sessions = load_sg_sessions()
         df_sg_exams = load_sg_exams()
-        df_progress = load_parent_progress_updates()
+        _sg_course_ids = df_sg["course_id"].dropna().unique().tolist() if "course_id" in df_sg.columns else []
+        df_progress = load_parent_progress_updates(_sg_course_ids)
         # Remove exam entries with blank/null scores
         if not df_sg_exams.empty:
             df_sg_exams["score"] = pd.to_numeric(df_sg_exams["score"], errors="coerce")
