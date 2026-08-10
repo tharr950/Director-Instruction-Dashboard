@@ -169,7 +169,7 @@ def render_app(config):
                 JOIN dw.enrollments e2 ON e2.id = a2.enrollment_id
                 JOIN dw.employees e_t2 ON e2.enrollee_id = e_t2.id
             WHERE c2.brand_id = 25
-                AND s2.starts_at > GETDATE()
+                AND s2.starts_at >= CURRENT_DATE
             GROUP BY s2.supervisor_id, e_t2.id
         ) next_mtg ON (next_mtg.fl_id = e_fl.id AND next_mtg.tutor_id = e_tutor.id)
         WHERE e_tutor.end_date IS NULL
