@@ -274,6 +274,7 @@ SELECT
     sessions.starts_at,
     IFNULL(SUM(sa.minutes), 0)/60.0 AS session_hours,
     sessions.attendances_attended_count AS attended,
+    sessions.attendance_taken_at,
     CONCAT(tutor_users.first_name, ' ', tutor_users.last_name) AS tutor,
     GROUP_CONCAT(DISTINCT st.name SEPARATOR ', ') AS subjects_covered,
     sessions.notes AS session_notes
@@ -290,7 +291,7 @@ FROM cte_score_guarantee
     LEFT JOIN orbit_production.users tutor_users
         ON e2.user_id = tutor_users.id
 GROUP BY cte_score_guarantee.student_id, cte_score_guarantee.course_id,
-         sessions.id, sessions.starts_at, sessions.attendances_attended_count, tutor, sessions.notes
+         sessions.id, sessions.starts_at, sessions.attendances_attended_count, sessions.attendance_taken_at, tutor, sessions.notes
 ORDER BY cte_score_guarantee.student_id, sessions.starts_at
 """
 
