@@ -15,6 +15,54 @@ import base64
 from datetime import date
 
 
+def build_unattended_alert(df_sessions, df_sg, hidden_sids, days=7):
+    """Unattended sessions: sessions in the last `days` days where attendance HAS been taken
+    (attendance_taken_at is filled in) and nobody attended.  Returns (html, number_of_students)."""
+    import html as _html
+    import pandas as pd
+    if df_sessions is None or df_sessions.empty:
+        return "", 0
+    if "attendance_taken_at" not in df_sessions.columns:
+        return ("<p style='color:#991b1b; font-size:0.8rem;'>Session data does not have attendance_taken_at yet "
+                "- the sync needs to run before this flag can work.</p>"), 0
+    us = df_sessions.copy()
+    us["starts_at"] = pd.to_datetime(us["starts_at"], errors="coerce")
+    now = pd.Timestamp.now()
+    us = us[(us["starts_at"] <= now) & (us["starts_at"] >= now - pd.Timedelta(days=days))]
+    tk = us["attendance_taken_at"]
+    us = us[tk.notna() & ~tk.astype(str).str.strip().isin(["", "nan", "NaT", "None"])]
+    us = us[pd.to_numeric(us["attended"], errors="coerce").fillna(0) == 0]
+    us["_sid"] = us["student_id"].astype(str).str.split(".").str[0]
+    us = us[~us["_sid"].isin(hidden_sids)]
+    if us.empty:
+        return "", 0
+    names = df_sg[["student_id", "student", "advisor", "tutor"]].drop_duplicates("student_id").rename(columns={"tutor": "sg_tutor"})
+    us = us.merge(names, on="student_id", how="left")
+    cards = []
+    for _, g in us.sort_values("starts_at").groupby("student_id", sort=False):
+        first = g.iloc[0]
+        tutor = first.get("tutor") if pd.notna(first.get("tutor", None)) else first.get("sg_tutor")
+        dates = ", ".join(g["starts_at"].dt.strftime("%a %b %d").tolist())
+        cards.append((str(first.get("student") or "Unknown"), str(first.get("advisor") or "-"), str(tutor or "-"), len(g), dates))
+    cards.sort(key=lambda c: c[0])
+    items = ""
+    for student, advisor, tutor, n, dates in cards:
+        items += (
+            f"<div style='background:white; border:1px solid #fecaca; border-radius:6px; padding:8px 12px; margin:6px 0;'>"
+            f"<p style='color:#1e293b; font-weight:600; font-size:0.85rem; margin:0;'>{_html.escape(student)}</p>"
+            f"<table style='width:100%; font-size:0.78rem; color:#64748b; margin-top:4px;'>"
+            f"<tr><td style='padding:1px 0;'>Advisor</td><td style='padding:1px 0; text-align:right; color:#1e293b;'>{_html.escape(advisor)}</td></tr>"
+            f"<tr><td style='padding:1px 0;'>Tutor</td><td style='padding:1px 0; text-align:right; color:#1e293b;'>{_html.escape(tutor)}</td></tr>"
+            f"<tr><td style='padding:1px 0;'>Unattended</td><td style='padding:1px 0; text-align:right; color:#991b1b; font-weight:600;'>{n} session{'s' if n != 1 else ''}: {dates}</td></tr>"
+            f"</table></div>"
+        )
+    intro = ("<p style='color:#64748b; font-size:0.78rem; margin-bottom:10px; font-style:italic;'>"
+             f"Sessions in the last {days} days where attendance was taken and the student did not attend. "
+             "Sessions where attendance has not been taken yet are not included. "
+             "Students tagged Not Score Guarantee, Completed or Refunded are excluded.</p>")
+    return intro + items, len(cards)
+
+
 def render_app(config):
 
     # ── Custom CSS ────────────────────────────────────────────────────────────
@@ -535,10 +583,12 @@ def render_app(config):
                 ) + items
 
         # Render alerts horizontally
+        unattended_html, n_unattended = build_unattended_alert(df_sg_sessions, df_sg, hidden_sids_alert)
         alert_configs = [
             ("⚠️ No Baseline Score", no_baseline_html, len(no_baseline) if len(no_baseline) > 0 else 0),
             ("⚠️ Behind on Practice Tests", behind_html, len(behind_on_exams)),
             ("⚠️ Off Target / No Improvement", score_html, len(score_concerns)),
+            ("⚠️ Unattended Sessions (Last 7 Days)", unattended_html, n_unattended),
         ]
         active_alerts = [(label, html, cnt) for label, html, cnt in alert_configs if html]
         if active_alerts:
