@@ -82,7 +82,8 @@ def render_app(config):
             JOIN dw.users m_users ON e2.user_id = m_users.id
             JOIN dw.tiers ON e1.tier_id = tiers.id
             LEFT JOIN orbit_stitch.brand_permissions bp
-                ON (bp.user_id = t_users.id AND bp.brand_id = 42)
+                ON (bp.user_id = t_users.id AND bp.brand_id = 42
+                    AND bp._sdc_deleted_at IS NULL)
         WHERE e1.type = 'Tutor' AND e1.end_date IS NULL
             AND e1.tier_id IS NOT NULL AND t_users.title = 'Tutor'
         ORDER BY 1
