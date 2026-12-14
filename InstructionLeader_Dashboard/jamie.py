@@ -100,6 +100,76 @@ def render_app(config):
         return df
 
     @st.cache_data(ttl=3600)
+    def load_delivery_by_type():
+        """Projected delivery vs target over the next 3 weeks, by test prep type,
+        BUC and tier.
+
+        test_prep_type follows subject 383 (SAT Math) and 384 (SAT Reading and
+        Writing) only -- it does NOT count ACT/PSAT section certs or whole-test
+        certs, so it will not reconcile with the FL dashboards' certification
+        category. BUC uses tier_id = 1, matching the BUC / PT Split page.
+        dw.skills is LEFT JOINed so a tutor with no skill rows is counted as
+        Academics Only rather than dropped from the counts.
+        """
+        query = """
+        WITH tutor_delivery AS (
+            SELECT
+                e1.id AS tutor_id,
+                t_users.first_name||' '||t_users.last_name AS tutor,
+                m_users.first_name||' '||m_users.last_name AS manager,
+                DATE(e1.hire_date) AS hire_date,
+                tiers.name AS tier,
+                SUM(tutor_capacity.instruction_actual) AS delivery,
+                SUM(tutor_capacity.instruction_target) AS delivery_target,
+                CASE WHEN e1.tier_id = 1 THEN TRUE ELSE FALSE END AS buc,
+                CASE
+                    WHEN MAX(CASE WHEN skills.subject_id = 383 THEN 1 ELSE 0 END) = 1
+                     AND MAX(CASE WHEN skills.subject_id = 384 THEN 1 ELSE 0 END) = 1
+                        THEN 'Full Test Prep'
+                    WHEN MAX(CASE WHEN skills.subject_id = 383 THEN 1 ELSE 0 END) = 1
+                        THEN 'Math Only Test Prep'
+                    WHEN MAX(CASE WHEN skills.subject_id = 384 THEN 1 ELSE 0 END) = 1
+                        THEN 'ELA Only Test Prep'
+                    ELSE 'Academics Only'
+                END AS test_prep_type
+            FROM dw.employees e1
+                JOIN dw.team_members ON team_members.member_id = e1.id
+                JOIN dw.teams ON teams.id = team_members.team_id
+                JOIN dw.users t_users ON e1.user_id = t_users.id
+                JOIN dw.employees e2 ON e2.id = teams.manager_id
+                JOIN dw.users m_users ON e2.user_id = m_users.id
+                JOIN dw.tiers ON e1.tier_id = tiers.id
+                LEFT JOIN dw.skills ON skills.tutor_id = e1.id
+                JOIN rp_bi.tutor_capacity
+                    ON rp_bi.tutor_capacity.employee_id = e1.id
+            WHERE 1=1
+                AND e1.end_date IS NULL
+                AND e1.hire_date < current_date - 30
+                AND e1.type = 'Tutor'
+                AND e1.tier_id IS NOT NULL
+                AND t_users.title = 'Tutor'
+                AND rp_bi.tutor_capacity.first_day_of_week_sunday_start
+                        >= DATE_TRUNC('week',(CURRENT_DATE+1))::DATE - 1
+                AND rp_bi.tutor_capacity.first_day_of_week_sunday_start
+                        <  DATE_TRUNC('week',(CURRENT_DATE+1))::DATE + 20
+            GROUP BY e1.id, tutor, manager, e1.hire_date, tiers.name, e1.tier_id
+        )
+        SELECT
+            test_prep_type,
+            buc,
+            tier,
+            COUNT(DISTINCT tutor_id) AS tutor_count,
+            AVG(delivery / NULLIF(delivery_target, 0) * 100.0) AS average_delivery
+        FROM tutor_delivery
+        GROUP BY test_prep_type, buc, tier
+        ORDER BY test_prep_type, buc, tier
+        """
+        conn = get_redshift_connection()
+        df_dt = pd.read_sql(query, conn)
+        df_dt["average_delivery"] = pd.to_numeric(df_dt["average_delivery"], errors="coerce")
+        df_dt["tutor_count"] = pd.to_numeric(df_dt["tutor_count"], errors="coerce").fillna(0).astype(int)
+        return df_dt
+
     @st.cache_data(ttl=3600)
     def load_meeting_data(lookback_months=24):
         today = date.today()
@@ -558,6 +628,7 @@ def render_app(config):
             "📊 Tier Breakdown",
             "⏳ Tenure",
             "🔀 BUC / PT Split",
+            "🎯 Delivery by Type",
             "🚫 Restricted Status",
             "📅 Meetings",
             "⏱️ Prep Time",
@@ -846,6 +917,87 @@ def render_app(config):
             )
             st.plotly_chart(fig_donut, use_container_width=True)
 
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # PAGE — DELIVERY BY TYPE
+    # ══════════════════════════════════════════════════════════════════════════
+    elif page == "🎯 Delivery by Type":
+        st.markdown(
+            "<p class='section-label'>Projected Delivery</p>"
+            "<p class='section-title'>Delivery vs. Target by Test Prep Type, BUC and Tier</p>",
+            unsafe_allow_html=True,
+        )
+        st.caption(
+            "Next three weeks, from the current Sunday. Average delivery is the mean of each "
+            "tutor's instruction actual over instruction target. Test prep type comes from "
+            "SAT Math and SAT Reading and Writing certifications only, so it does not match "
+            "the certification category on the FL dashboards. BUC is tier 1, matching the "
+            "BUC / PT Split page. Tutors hired in the last 30 days are excluded."
+        )
+
+        dt = load_delivery_by_type()
+        if dt.empty:
+            st.info("No delivery data available for the next three weeks.")
+        else:
+            dt["BUC"] = np.where(dt["buc"], "BUC", "Non-BUC")
+
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Tutors in scope", int(dt["tutor_count"].sum()))
+            _wavg = (dt["average_delivery"] * dt["tutor_count"]).sum() / max(dt["tutor_count"].sum(), 1)
+            c2.metric("Weighted avg delivery", f"{_wavg:.1f}%")
+            c3.metric("Groups", len(dt))
+
+            type_order = ["Full Test Prep", "Math Only Test Prep",
+                          "ELA Only Test Prep", "Academics Only"]
+            type_colors = {"Full Test Prep": "#10b981", "Math Only Test Prep": "#8b5cf6",
+                           "ELA Only Test Prep": "#ec4899", "Academics Only": "#64748b"}
+
+            col_chart, col_table = st.columns([1.3, 1])
+
+            with col_chart:
+                by_type = (dt.assign(_w=dt["average_delivery"] * dt["tutor_count"])
+                             .groupby("test_prep_type")
+                             .agg(tutors=("tutor_count", "sum"), _w=("_w", "sum"))
+                             .reset_index())
+                by_type["avg"] = by_type["_w"] / by_type["tutors"]
+                by_type["_o"] = by_type["test_prep_type"].apply(
+                    lambda x: type_order.index(x) if x in type_order else 99)
+                by_type = by_type.sort_values("_o")
+
+                fig_dt = go.Figure()
+                fig_dt.add_trace(go.Bar(
+                    x=by_type["test_prep_type"], y=by_type["avg"],
+                    marker_color=[type_colors.get(t, "#64748b") for t in by_type["test_prep_type"]],
+                    text=[f"{v:.0f}%" for v in by_type["avg"]], textposition="outside",
+                    customdata=by_type["tutors"],
+                    hovertemplate="%{x}<br>%{y:.1f}% of target<br>%{customdata} tutors<extra></extra>",
+                ))
+                fig_dt.add_hline(y=100, line_dash="dash", line_color="#94a3b8",
+                                 annotation_text="target")
+                fig_dt.update_layout(
+                    plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                    font=dict(family="DM Sans", color="#475569"), showlegend=False,
+                    margin=dict(l=40, r=20, t=30, b=60), height=380,
+                    xaxis=dict(tickangle=-20, gridcolor="rgba(226,232,240,0.8)"),
+                    yaxis=dict(title="Avg % of delivery target",
+                               gridcolor="rgba(226,232,240,0.8)"),
+                )
+                st.plotly_chart(fig_dt, use_container_width=True)
+
+            with col_table:
+                show = (dt[["test_prep_type", "BUC", "tier", "tutor_count", "average_delivery"]]
+                        .rename(columns={"test_prep_type": "Test Prep Type", "tier": "Tier",
+                                         "tutor_count": "Tutors",
+                                         "average_delivery": "Avg Delivery %"}))
+                show["Avg Delivery %"] = show["Avg Delivery %"].round(1)
+                st.dataframe(show, use_container_width=True, hide_index=True, height=380)
+
+            st.download_button(
+                "⬇️ Download as CSV",
+                dt.to_csv(index=False).encode("utf-8"),
+                file_name=f"delivery_by_type_{date.today():%Y-%m-%d}.csv",
+                mime="text/csv",
+            )
 
     # ══════════════════════════════════════════════════════════════════════════
     # PAGE — RESTRICTED STATUS
